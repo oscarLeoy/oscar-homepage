@@ -4,7 +4,7 @@
 //   没点名、已全部合进主线   → 直接删掉（内容都在主线里，删了不丢东西）
 //   没点名、还有没合并的提交 → 报出来，退出码 1（没人认领：要么写进 STATUS，要么删）
 // 任务文件：tasks/ 里 14 天没人动过的文件 → 报出来，退出码 1（还在做就更新进度，做完了就删）
-// 用法：node scripts/check-branches.mjs            推送主线时由 workflow 跑，会真的删
+// 用法：node scripts/check-branches.mjs            合并后在完整克隆里手动跑，会真的删
 //       node scripts/check-branches.mjs --dry-run  只列不删，本地随时可跑
 // 默认分支不叫 main 的仓库：DEFAULT_BRANCH=<名字> node scripts/check-branches.mjs
 import { execFileSync } from 'node:child_process';
@@ -19,7 +19,7 @@ const ok = (...args) => { try { git(...args); return true; } catch { return fals
 // 把所有远端分支取到本地再比，不加 --prune，不动任何本地分支。
 git('fetch', '--quiet', 'origin', '+refs/heads/*:refs/remotes/origin/*');
 if (git('rev-parse', '--is-shallow-repository') === 'true') {
-  console.log('这是浅克隆，判断不了分支有没有合并，本次跳过；推送后由 workflow 在完整克隆里检查。');
+  console.log('这是浅克隆，判断不了分支有没有合并，本次跳过；由有完整克隆的一方（Codex）推送前检查。');
   process.exit(dryRun ? 0 : 1);
 }
 
