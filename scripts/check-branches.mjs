@@ -2,6 +2,8 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import console from 'node:console';
+import process from 'node:process';
 
 const dryRun = process.argv.includes('--dry-run');
 const main = process.env.DEFAULT_BRANCH || 'main';
