@@ -19,14 +19,15 @@ const claimed = documents.map(read).join('\n');
 const status = existsSync('STATUS.md') ? read('STATUS.md').split('\n') : [];
 const item = /^\s*[-*]\s/;
 const owner = /(?:（([^（）]+)）|\(([^()]+)\))\s*$/;
-const name = /^[\p{L}\p{M}\p{N}_·.'-]+$/u;
+const namePart = /^[\p{L}\p{M}\p{N}_·.'-]+$/u;
 const issues = [];
 status.forEach((line, index) => {
   if (!item.test(line)) return;
   const next = line.split('→').at(-1);
   const match = next.match(owner);
   const person = match?.[1] ?? match?.[2] ?? '';
-  if (next === line || !name.test(person) || /.+[和与及跟].+/.test(person) || !next.slice(0, match.index).trim()) {
+  const singleOwner = person.split(/ +/).every(part => namePart.test(part)) && !/(?:.+[和与及跟].+| +and +)/i.test(person);
+  if (next === line || !singleOwner || !next.slice(0, match.index).trim()) {
     issues.push(`STATUS.md 第 ${index + 1} 行：请写成“→ 下一步（一个动手的人）”。`);
   }
 });
@@ -111,7 +112,7 @@ function report(items, title) {
 report(deleted, dryRun ? '已合并、会被删掉的分支' : '已合并、已删掉的分支');
 report(stuck, '未能检查或删除');
 report(unclaimed, '没人认领的分支（还在做就写进 STATUS.md，不要了就删）');
-report(stale, '放了很久的任务文件（还在做就更新进度，做完或不做了就删）');
-report(staleStatus, 'STATUS.md 里很久没改的行（更新进度，做完或失效就删）');
+report(stale, '提醒：放了很久的任务文件（每周巡检处理）');
+report(staleStatus, '提醒：STATUS.md 里很久没改的行（每周巡检处理）');
 if (!deleted.length && !stuck.length && !unclaimed.length) console.log(`OK  除 ${main} 外只有点了名的分支`);
-process.exit(issues.length || unclaimed.length || stuck.length || stale.length || staleStatus.length ? 1 : 0);
+process.exit(issues.length || unclaimed.length || stuck.length ? 1 : 0);
