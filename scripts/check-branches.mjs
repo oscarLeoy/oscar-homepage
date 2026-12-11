@@ -7,7 +7,10 @@ import process from 'node:process';
 
 const dryRun = process.argv.includes('--dry-run');
 const main = process.env.DEFAULT_BRANCH || 'main';
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const gitOutput = (...args) => execFileSync('git', args, {
+  encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024,
+});
+const git = (...args) => gitOutput(...args).trim();
 const ok = (...args) => { try { git(...args); return true; } catch { return false; } };
 const read = file => readFileSync(file, 'utf8');
 const files = dir => !existsSync(dir) ? [] : readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
@@ -56,10 +59,51 @@ const isClaimed = name => {
   return false;
 };
 
+// 以每个提交当时的目录判断；删除和移出 Skill 也要查父提交。
+function checkSkillCommits(base) {
+  const outgoing = git('rev-list', '--parents', `${base}..HEAD`);
+  if (!outgoing) return;
+  const library = /(?:^|[/:])oscarLeoy\/SkillLibrary(?:\.git)?\/?$/i.test(git('config', '--get', 'remote.origin.url'));
+  const roots = new Map();
+  function skillDirs(revision) {
+    if (!roots.has(revision)) {
+      const paths = gitOutput('ls-tree', '-rz', '--name-only', revision).split('\0');
+      roots.set(revision, paths.filter(path => /(?:^|\/)SKILL\.md$/.test(path))
+        .map(path => path.slice(0, -'SKILL.md'.length)));
+    }
+    return roots.get(revision);
+  }
+
+  for (const line of outgoing.split('\n')) {
+    const [commit, ...parents] = line.split(' ');
+    if (git('show', '-s', '--format=%(trailers:key=Claude-Session,valueonly)', commit)) continue;
+    // 双亲合并只看实际结果与 Git 自动合并的差异；多亲合并查不同于所有父提交的路径。
+    const mergeDiff = parents.length > 2 ? '--cc' : '--remerge-diff';
+    const paths = gitOutput('show', '--format=', mergeDiff, '--no-renames', '--name-only', '-z', commit)
+      .split('\0').filter(path => path && !path.split('/').slice(0, -1).includes('参考帧'));
+    if (!paths.length) continue;
+    const dirs = library ? [''] : [commit, ...parents].flatMap(skillDirs);
+    let guarded = paths.filter(path => dirs.some(dir => path.startsWith(dir)));
+    // 冲突后完整采用 main 上已有的文件也属于同步，包括 main 已经删除的文件。
+    if (guarded.length && parents.length > 1) {
+      for (const parent of parents.filter(parent => ok('merge-base', '--is-ancestor', parent, base))) {
+        const changed = new Set(gitOutput('diff', '--no-renames', '--name-only', '-z', parent, commit).split('\0'));
+        guarded = guarded.filter(path => changed.has(path));
+      }
+    }
+    if (guarded.length) {
+      console.error(`${commit.slice(0, 12)} ${JSON.stringify(guarded[0])}：Skill 只由规划对话改，把意见写进交回。`);
+      process.exit(1);
+    }
+  }
+}
+
 git('fetch', '--quiet', 'origin', '+refs/heads/*:refs/remotes/origin/*');
 if (git('rev-parse', '--is-shallow-repository') === 'true') {
   console.log('浅克隆无法判断分支是否合并，请用完整克隆检查。');
-  process.exit(dryRun && !issues.length ? 0 : 1);
+  const alreadyOnMain = ok('merge-base', '--is-ancestor', 'HEAD', `origin/${main}`);
+  if (!alreadyOnMain) console.error('待推提交的 Skill 历史不完整，请先 git fetch --unshallow。');
+  process.exit(dryRun && alreadyOnMain && !issues.length ? 0 : 1);
 }
 const remote = git('ls-remote', '--heads', 'origin').split('\n').filter(Boolean).map(line => {
   const [sha, ref] = line.split('\t');
@@ -70,6 +114,7 @@ if (!mainSha || git('rev-parse', `origin/${main}`) !== mainSha || (!dryRun && gi
   console.error('主分支已变化或当前检出不是最新主分支，请重新检查。');
   process.exit(1);
 }
+checkSkillCommits(mainSha);
 const branches = remote.filter(([name]) => name !== main);
 const deleted = [], unclaimed = [], stuck = [];
 for (const [name, sha] of branches) {
